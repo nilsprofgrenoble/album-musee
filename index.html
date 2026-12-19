@@ -1014,8 +1014,10 @@ function catView(){
   return `<button class="back" data-go="home">← Tous les cadres</button>
     <div class="cat-head"><span class="glyph" aria-hidden="true">${esc(c.icon)}</span><h2>${esc(c.name)}</h2></div>
     ${speakBtn('cat:'+c.id)}
+    <label class="btn ghost small galpick" style="position:relative;overflow:hidden;align-self:flex-start;cursor:pointer">🖼️ Ajouter depuis la galerie
+      <input type="file" id="galpick" accept="image/*" multiple style="position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer"></label>
     ${c.photos.length?`<div class="eyebrow">${c.photos.length} photo${c.photos.length>1?'s':''} candidate${c.photos.length>1?'s':''}</div><div class="thumbs">${thumbs}</div>`
-      :`<div class="empty-state"><span class="glyph">🔍</span><strong>Ce cadre attend sa première photo</strong><span class="note">Cherchez une œuvre qui va ici, puis touchez Photo.</span></div>`}`;
+      :`<div class="empty-state"><span class="glyph">🔍</span><strong>Ce cadre attend sa première photo</strong><span class="note">Cherchez une œuvre qui va ici, puis touchez Photo, ou choisissez une photo déjà prise dans la galerie.</span></div>`}`;
 }
 function voteView(){
   const items=S.cats.map(c=>{
@@ -1375,14 +1377,15 @@ function sheetHTML(){
       <div class="row" style="justify-content:center">${picks}</div><button class="btn ghost small" data-cancelcap>Annuler</button></div></div>`;
   }
   if(sheet.type==='capture'){
-    const prev=`<div class="preview"><img src="${pending.url}" alt="">${sheet.cat?`<div><div class="eyebrow">Rangée dans</div><strong>${esc(cat(sheet.cat).icon)} ${esc(cat(sheet.cat).name)}</strong></div>`:'<h2>Dans quel cadre ?</h2>'}</div>`;
+    const nF=pending.files?pending.files.length:1;
+    const prev=`<div class="preview"><img src="${pending.url}" alt="">${nF>1?`<div class="eyebrow">${nF} photos choisies</div>`:''}${sheet.cat?`<div><div class="eyebrow">Rangée dans</div><strong>${esc(cat(sheet.cat).icon)} ${esc(cat(sheet.cat).name)}</strong></div>`:'<h2>Dans quel cadre ?</h2>'}</div>`;
     if(!sheet.cat){
       const grid=S.cats.map(c=>`<button data-capcat="${c.id}"><span class="glyph" aria-hidden="true">${esc(c.icon)}</span>${esc(c.name)}
         <span class="n">${c.photos.length?c.photos.length+' photo'+(c.photos.length>1?'s':''):'vide'}</span></button>`).join('');
       return `<div class="sheet"><div>${prev}<div class="catpick">${grid}</div><button class="btn ghost" data-cancelcap>Annuler</button></div></div>`;
     }
     const picks=S.family.map(m=>`<button class="pick" data-who="${m.id}">${av(m,'lg')}${esc(m.name)}</button>`).join('');
-    return `<div class="sheet"><div>${prev}<h2>Qui l'a trouvée ?</h2><div class="row" style="justify-content:center">${picks}</div>
+    return `<div class="sheet"><div>${prev}<h2>${nF>1?'Qui les a trouvées ?':"Qui l'a trouvée ?"}</h2><div class="row" style="justify-content:center">${picks}</div>
       <div class="row">${view.name==='cat'?'':'<button class="btn ghost small" data-capback>← Autre cadre</button>'}<button class="btn ghost small" data-cancelcap>Annuler</button></div></div></div>`;
   }
   if(sheet.type==='share'){
@@ -1488,15 +1491,16 @@ document.addEventListener('click',e=>{
   if(d.capback!==undefined){sheet.cat=null;return render()}
   if(d.cancelcap!==undefined){endCapture();return render()}
   if(d.who){
-    const c=cat(sheet.cat),f=pending.file,wasFilled=c.photos.length>0,wasComplete=complete();
-    if(S.gallery) toGallery([f],`${slug(S.title)}-${slug(c.name)}-${stamp()}`,true);
+    const c=cat(sheet.cat),files=pending.files||[pending.file],fromGal=!!pending.fromGallery,wasFilled=c.photos.length>0,wasComplete=complete();
+    if(S.gallery&&!fromGal) toGallery([files[0]],`${slug(S.title)}-${slug(c.name)}-${stamp()}`,true);
     endCapture();
     S.lastActive=Date.now();
     if(view.name!=='cat'&&view.name!=='home')view={name:'home'};
-    const id=uid();c.photos.push({id,by:d.who,ts:Date.now()});c.votes={};c.skipped={};c.winner=null;c.closed=false;S.voteCelebrated=false;save();
-    compress(f).then(b=>{putBlob(id,b);render()});
+    const t0=Date.now(),added=files.map((f,i)=>{const id=uid();c.photos.push({id,by:d.who,ts:t0+i});return {id,f}});
+    c.votes={};c.skipped={};c.winner=null;c.closed=false;S.voteCelebrated=false;save();
+    Promise.all(added.map(a=>compress(a.f).then(b=>putBlob(a.id,b)))).then(()=>render());
     if(!wasFilled) popId=c.id;
-    toast(wasFilled?`Rangée dans ${c.icon}`:`Nouvelle étoile ! ${c.icon}`);
+    toast(wasFilled?(files.length>1?`${files.length} photos rangées dans ${c.icon}`:`Rangée dans ${c.icon}`):`Nouvelle étoile ! ${c.icon}`);
     if(!wasComplete&&complete()&&!S.celebrated){S.celebrated=true;save();setTimeout(confetti,300)}
     return render();
   }
@@ -1614,6 +1618,10 @@ document.addEventListener('change',e=>{
       sheet={type:'restore',backup:B};render()});return}
   if(e.target.id==='importfile'&&e.target.files[0]){const f=e.target.files[0];e.target.value='';
     f.text().then(txt=>{const A=readAlbum(txt);if(!A){toast("Ce fichier n'est pas un album du musée");return}sheet={type:'import',album:A};render()});return}
+  if(e.target.id==='galpick'&&e.target.files[0]&&view.name==='cat'){
+    const files=Array.from(e.target.files);e.target.value='';
+    pending={file:files[0],files,fromGallery:true,url:URL.createObjectURL(files[0])};
+    sheet={type:'capture',cat:view.id};render();return}
   if(e.target.id==='cam'&&e.target.files[0]){
     const f=e.target.files[0];e.target.value='';
     pending={file:f,url:URL.createObjectURL(f)};
